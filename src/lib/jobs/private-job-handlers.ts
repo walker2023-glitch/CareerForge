@@ -1,5 +1,5 @@
-import { z } from 'zod';
 import { JobDraftSchema, JobPostingSchema, type JobDraft, type JobPosting } from '../../contracts';
+import { DataAccessError } from '../data/errors';
 import { readBoundedBody, MAX_RAW_BODY_BYTES } from './read-bounded-body';
 
 /**
@@ -146,9 +146,8 @@ export async function handleImportJob(
     }
 
     return successResponse(validated.data, 200);
-  } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : 'Unable to import job';
-    return errorResponse(503, 'SERVICE_UNAVAILABLE', message);
+  } catch (error: unknown) {
+    return mapDataError(error, 'Unable to import job');
   }
 }
 
@@ -219,8 +218,19 @@ export async function handleGetJob(
     }
 
     return successResponse(validated.data, 200);
-  } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : 'Unable to load job';
-    return errorResponse(503, 'SERVICE_UNAVAILABLE', message);
+  } catch (error: unknown) {
+    return mapDataError(error, 'Unable to load job');
   }
+}
+
+function mapDataError(error: unknown, fallback: string): Response {
+  if (error instanceof DataAccessError) {
+    if (error.code === 'UNAUTHENTICATED') {
+      return errorResponse(401, 'UNAUTHENTICATED', 'Authentication required');
+    }
+    if (error.code === 'FORBIDDEN') return errorResponse(403, 'FORBIDDEN', error.message);
+    if (error.code === 'NOT_FOUND') return errorResponse(404, 'NOT_FOUND', 'Job not found');
+    if (error.code === 'INVALID') return errorResponse(400, 'INVALID_INPUT', error.message);
+  }
+  return errorResponse(503, 'SERVICE_UNAVAILABLE', fallback);
 }

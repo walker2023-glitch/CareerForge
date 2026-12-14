@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { parseJobInput, buildPreviewPosting } from '../../../../lib/jobs/parse-job-input';
 import { readBoundedBody, MAX_RAW_BODY_BYTES } from '../../../../lib/jobs/read-bounded-body';
 import { JobPostingSchema } from '../../../../contracts';
+import { createSupabaseServerClient } from '../../../../lib/supabase/server';
 
 /**
  * POST /api/jobs/parse
@@ -19,6 +20,26 @@ import { JobPostingSchema } from '../../../../contracts';
  */
 export async function POST(request: NextRequest): Promise<NextResponse> {
   const requestId = crypto.randomUUID();
+
+  if (process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY) {
+    try {
+      const supabase = await createSupabaseServerClient();
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+      if (!user) {
+        return NextResponse.json(
+          { error: { code: 'UNAUTHENTICATED', message: 'Authentication required' } },
+          { status: 401 },
+        );
+      }
+    } catch {
+      return NextResponse.json(
+        { error: { code: 'UNAUTHENTICATED', message: 'Authentication required' } },
+        { status: 401 },
+      );
+    }
+  }
 
   // 1. Bound raw request body before JSON parsing or Zod schema validation
   const bodyResult = await readBoundedBody(request, MAX_RAW_BODY_BYTES);

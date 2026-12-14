@@ -1,23 +1,13 @@
 import { NextRequest } from 'next/server';
+import { createPrivateJobImport } from '../../../../lib/data/jobs';
 import { handleImportJob } from '../../../../lib/jobs/private-job-handlers';
-
-// ============================================================================
-// ONE-LINE ENABLEMENT (once Keyan lands src/lib/data/jobs.ts):
-// 1. Uncomment: import { createPrivateJobImport } from '../../../../lib/data/jobs';
-// 2. Change the return line to:
-//    return handleImportJob(request, { adapter: { createPrivateJobImport } });
-// ============================================================================
 
 /**
  * POST /api/jobs/import
  *
- * Authenticated private pasted-job import route.
- *
- * Current status: INERT / FAIL-CLOSED.
- * Keyan's user-scoped adapter in `src/lib/data/jobs.ts` is pending.
- * While that adapter is absent, this route fails closed and returns 503 SERVICE_UNAVAILABLE
- * with no claim of persistence.
+ * Authenticated private pasted-job import. Ownership, source, status, and
+ * deadline verification are assigned by the user-scoped adapter under RLS.
  */
 export async function POST(request: NextRequest): Promise<Response> {
-  return handleImportJob(request);
+  return handleImportJob(request, { adapter: { createPrivateJobImport } });
 }

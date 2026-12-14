@@ -1,7 +1,7 @@
 import { redirect } from 'next/navigation';
-import { StudentProfileSchema, type StudentProfile } from '../../../contracts';
+import type { StudentProfile } from '../../../contracts';
 import { exampleStudent } from '../../../data/examples';
-import { createSupabaseServerClient } from '../../../lib/supabase/server';
+import { getOwnProfile } from '../../../lib/data/profile';
 import '../../../styles/tokens.css';
 import '../../../styles/components.css';
 import '../profile/profile.css';
@@ -22,41 +22,11 @@ async function loadProfile(): Promise<StudentProfile> {
     return exampleStudent;
   }
 
-  const supabase = await createSupabaseServerClient();
-
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
-  if (!user) {
+  const profile = await getOwnProfile();
+  if (!profile) {
     redirect('/sign-in?next=/resume');
   }
-
-  const [{ data: profile, error: profileError }, { data: facts, error: factsError }] =
-    await Promise.all([
-      supabase
-        .from('profiles')
-        .select('id, display_name, field, updated_at')
-        .eq('id', user.id)
-        .single(),
-      supabase
-        .from('student_facts')
-        .select('id, kind, text, dates, org')
-        .eq('user_id', user.id)
-        .order('created_at'),
-    ]);
-
-  if (profileError || factsError || !profile) {
-    throw new Error('Unable to load your resume data');
-  }
-
-  return StudentProfileSchema.parse({
-    userId: profile.id,
-    displayName: profile.display_name || 'Student',
-    field: profile.field,
-    facts: facts ?? [],
-    updatedAt: new Date(profile.updated_at).toISOString(),
-  });
+  return profile;
 }
 
 export default async function ResumePage() {

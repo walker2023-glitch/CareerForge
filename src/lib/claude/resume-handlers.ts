@@ -5,8 +5,10 @@ import {
   type JobPosting,
   type StudentFact,
 } from '../../contracts';
+import { DataAccessError } from '../data/errors';
 import { readBoundedBody, MAX_RAW_BODY_BYTES } from '../jobs/read-bounded-body';
-import type { ModelCaller } from './resume-suggest';
+import { consumeResumeSuggestion } from './resume-rate-limit';
+import { generateResumeSuggestions, type ModelCaller } from './resume-suggest';
 
 /**
  * Interface for Keyan's upcoming user-scoped résumé adapters in `src/lib/data/`.
@@ -80,6 +82,19 @@ function successResponse<T>(data: T, status: number = 200): Response {
   });
 }
 
+function mapDataError(error: unknown, fallback: string): Response {
+  if (error instanceof DataAccessError) {
+    if (error.code === 'UNAUTHENTICATED') {
+      return errorResponse(401, 'UNAUTHENTICATED', 'Authentication required');
+    }
+    if (error.code === 'FORBIDDEN') return errorResponse(403, 'FORBIDDEN', error.message);
+    if (error.code === 'NOT_FOUND') return errorResponse(404, 'NOT_FOUND', 'Job not found');
+    if (error.code === 'CONFLICT') return errorResponse(409, 'CONFLICT', error.message);
+    if (error.code === 'INVALID') return errorResponse(400, 'INVALID_INPUT', error.message);
+  }
+  return errorResponse(503, 'SERVICE_UNAVAILABLE', fallback);
+}
+
 async function requireUser(deps: ResumeHandlerDependencies): Promise<AuthenticatedUser | Response> {
   if (deps.getUser) {
     const user = await deps.getUser();
@@ -107,9 +122,9 @@ async function requireUser(deps: ResumeHandlerDependencies): Promise<Authenticat
 /**
  * Handles `POST /api/resume/suggest`.
  *
- * Fail-closed while Keyan adapters / Anthropic wiring are absent: authenticated
- * callers with a valid `{ jobId }` receive 503 SERVICE_UNAVAILABLE — never a
- * fabricated ResumeVersion.
+ * Loads an authorized job and the caller's facts, calls the model, checks
+ * grounding, and persists the version. Missing Anthropic configuration returns
+ * AI_NOT_CONFIGURED. A missing adapter still fails closed with 503.
  */
 export async function handleSuggestResume(
   request: Request,
@@ -144,22 +159,17 @@ export async function handleSuggestResume(
     return errorResponse(400, 'INVALID_INPUT', message);
   }
 
-  const apiKey = deps.apiKey ?? process.env.ANTHROPIC_API_KEY;
+  const apiKey = (deps.apiKey ?? process.env.ANTHROPIC_API_KEY ?? '').trim();
   if (!apiKey && !deps.modelCaller) {
     return errorResponse(
       503,
-      'SERVICE_UNAVAILABLE',
-      'Resume suggestion is not configured. Missing Anthropic API key.',
+      'AI_NOT_CONFIGURED',
+      'Resume suggestions are unavailable because ANTHROPIC_API_KEY is not set on the server. Nothing was sent to Anthropic.',
     );
   }
 
   const adapter = deps.adapter;
-  if (
-    !adapter?.getAuthorizedJob ||
-    !adapter?.getStudentFacts ||
-    !adapter?.createResumeVersion ||
-    !deps.modelCaller
-  ) {
+  if (!adapter?.getAuthorizedJob || !adapter?.getStudentFacts || !adapter?.createResumeVersion) {
     return errorResponse(
       503,
       'SERVICE_UNAVAILABLE',
@@ -167,12 +177,73 @@ export async function handleSuggestResume(
     );
   }
 
-  // Live path reserved for Antigravity once Keyan adapters land; keep fail-closed.
-  return errorResponse(
-    503,
-    'SERVICE_UNAVAILABLE',
-    'Resume suggestion generation path is not wired yet.',
-  );
+  if (!deps.modelCaller) {
+    return errorResponse(
+      503,
+      'AI_NOT_CONFIGURED',
+      'Resume suggestions are unavailable because CLAUDE_MODEL is not set on the server. Nothing was sent to Anthropic.',
+    );
+  }
+
+  const jobId = body.data.jobId;
+  let job: JobPosting | null;
+  let facts: StudentFact[];
+  try {
+    job = await adapter.getAuthorizedJob(jobId);
+    if (!job) {
+      return errorResponse(404, 'NOT_FOUND', 'Job not found');
+    }
+    facts = await adapter.getStudentFacts(auth.id);
+  } catch (error: unknown) {
+    return mapDataError(error, 'Unable to load the job or your saved facts');
+  }
+
+  if (facts.length === 0) {
+    return errorResponse(
+      400,
+      'INVALID_INPUT',
+      'Add at least one experience fact on your profile before generating suggestions.',
+    );
+  }
+
+  const allowed = consumeResumeSuggestion(auth.id);
+  if (!allowed.ok) {
+    return errorResponse(
+      429,
+      'RATE_LIMITED',
+      'Resume suggestion limit reached (10 per hour on this server). Try again later.',
+    );
+  }
+
+  const generated = await generateResumeSuggestions({
+    userId: auth.id,
+    job,
+    facts,
+    modelCaller: deps.modelCaller,
+  });
+  if (!generated.ok) {
+    const status = generated.code === 'INVALID_INPUT' ? 400 : 502;
+    return errorResponse(status, generated.code, generated.message);
+  }
+
+  try {
+    const saved = await adapter.createResumeVersion({
+      jobId: job.id,
+      generatedPayload: {
+        generatedBullets: generated.version.generatedBullets,
+        match: generated.version.match,
+      },
+      editedBullets: generated.version.editedBullets,
+      factSnapshot: generated.version.factSnapshot,
+    });
+    const validated = ResumeVersionSchema.safeParse(saved);
+    if (!validated.success) {
+      return errorResponse(503, 'SERVICE_UNAVAILABLE', 'Server returned malformed resume data');
+    }
+    return successResponse(validated.data, 200);
+  } catch (error: unknown) {
+    return mapDataError(error, 'Unable to save resume suggestions');
+  }
 }
 
 /**
@@ -212,9 +283,8 @@ export async function handleGetResume(
     }
 
     return successResponse(validated.data, 200);
-  } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : 'Unable to load resume version';
-    return errorResponse(503, 'SERVICE_UNAVAILABLE', message);
+  } catch (error: unknown) {
+    return mapDataError(error, 'Unable to load resume version');
   }
 }
 
@@ -283,8 +353,7 @@ export async function handlePatchResume(
     }
 
     return successResponse(validated.data, 200);
-  } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : 'Unable to update resume version';
-    return errorResponse(503, 'SERVICE_UNAVAILABLE', message);
+  } catch (error: unknown) {
+    return mapDataError(error, 'Unable to update resume version');
   }
 }

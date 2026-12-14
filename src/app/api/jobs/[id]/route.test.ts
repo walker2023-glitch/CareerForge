@@ -1,6 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import { GET } from './route';
 import { NextRequest } from 'next/server';
+import { getAuthorizedJob } from '../../../../lib/data/jobs';
+
+vi.mock('../../../../lib/data/jobs', () => ({
+  getAuthorizedJob: vi.fn(),
+  createPrivateJobImport: vi.fn(),
+}));
 
 vi.mock('../../../../lib/supabase/server', () => ({
   createSupabaseServerClient: vi.fn(),
@@ -16,7 +22,7 @@ function createGetRequest(id: string): NextRequest {
   });
 }
 
-describe('GET /api/jobs/[id] - inert route handler', () => {
+describe('GET /api/jobs/[id]', () => {
   it('returns 401 UNAUTHENTICATED when caller is signed out', async () => {
     vi.mocked(createSupabaseServerClient).mockResolvedValueOnce({
       auth: {
@@ -54,7 +60,7 @@ describe('GET /api/jobs/[id] - inert route handler', () => {
     });
   });
 
-  it('fails closed with 503 SERVICE_UNAVAILABLE while Keyan adapter is absent (no false persistence)', async () => {
+  it('returns 404 when the adapter cannot see the job', async () => {
     vi.mocked(createSupabaseServerClient).mockResolvedValueOnce({
       auth: {
         getUser: vi.fn().mockResolvedValueOnce({
@@ -63,13 +69,12 @@ describe('GET /api/jobs/[id] - inert route handler', () => {
         }),
       },
     } as unknown as Awaited<ReturnType<typeof createSupabaseServerClient>>);
+    vi.mocked(getAuthorizedJob).mockResolvedValueOnce(null);
 
-    const request = createGetRequest(mockJobId);
-    const response = await GET(request, { params: Promise.resolve({ id: mockJobId }) });
-
-    expect(response.status).toBe(503);
-    const json = await response.json();
-    expect(json.error.code).toBe('SERVICE_UNAVAILABLE');
-    expect(json.error.message).toContain('adapter is not available');
+    const response = await GET(createGetRequest(mockJobId), { params: Promise.resolve({ id: mockJobId }) });
+    expect(response.status).toBe(404);
+    await expect(response.json()).resolves.toEqual({
+      error: { code: 'NOT_FOUND', message: 'Job not found' },
+    });
   });
 });

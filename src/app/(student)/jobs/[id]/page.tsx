@@ -1,5 +1,7 @@
+import { redirect } from 'next/navigation';
 import type { JobPosting } from '../../../../contracts';
-import { getPublishedJob } from '../../../../lib/jobs/job-adapter';
+import { DataAccessError } from '../../../../lib/data/errors';
+import { getAuthorizedJob } from '../../../../lib/data/jobs';
 import { JOB_TYPE_LABELS, WORK_MODE_LABELS } from '../paste-job';
 import { findFixtureJob } from '../job-lookup';
 import '../../../../styles/tokens.css';
@@ -16,9 +18,15 @@ export default async function JobDetailPage({ params }: JobDetailPageProps) {
   const { id } = await params;
   const fixtureMode = process.env.CAREERFORGE_E2E_JOBS_FIXTURE === '1';
 
-  const job = fixtureMode
-    ? findFixtureJob(id)
-    : await getPublishedJob(id);
+  let job: JobPosting | null;
+  try {
+    job = fixtureMode ? findFixtureJob(id) : await getAuthorizedJob(id);
+  } catch (error: unknown) {
+    if (error instanceof DataAccessError && error.code === 'UNAUTHENTICATED') {
+      redirect(`/sign-in?next=/jobs/${id}`);
+    }
+    throw error;
+  }
 
   return (
     <div className="cf-jobs">
@@ -51,7 +59,13 @@ function KnownJobDetail({
 
       <div className="cf-jobs-card-top" style={{ marginBottom: '0.75rem' }}>
         <span className="cf-jobs-badge cf-jobs-badge--example">
-          {fixtureMode ? 'Example opportunity' : 'Published opportunity'}
+          {fixtureMode
+            ? 'Example opportunity'
+            : job.status === 'private'
+              ? 'Private import'
+              : job.status === 'paused'
+                ? 'Paused listing'
+                : 'Published opportunity'}
         </span>
         <span className="cf-jobs-badge cf-jobs-badge--muted">● Unverified</span>
       </div>
@@ -66,12 +80,22 @@ function KnownJobDetail({
 
       <aside className="cf-jobs-notice" aria-label="Job status">
         <strong>
-          {fixtureMode ? 'Fixture preview — not loaded from the database.' : 'Published job'}
+          {fixtureMode
+            ? 'Fixture preview — not loaded from the database.'
+            : job.status === 'paused'
+              ? 'Paused listing'
+              : job.status === 'private'
+                ? 'Private import'
+                : 'Published job'}
         </strong>
         <p>
           {fixtureMode
             ? 'This is fictional sample data used for UI testing.'
-            : 'This job was loaded from Career Forge with authenticated access.'}
+            : job.status === 'paused'
+              ? 'This listing is paused. It stays visible because you can still read it, and it is not offered as an open posting.'
+              : job.status === 'private'
+                ? 'This private import is visible only to your account.'
+                : 'This job was loaded from Career Forge with authenticated access.'}
           {' '}The deadline is {job.deadlineVerified ? 'verified' : 'unverified'}.
         </p>
       </aside>
@@ -103,8 +127,9 @@ function KnownJobDetail({
       <section className="cf-jobs-next" aria-label="Next steps">
         <h2>Next steps</h2>
         <p className="cf-jobs-card-note">
-          Review how your experience lines up, then practice for the role. Match uses fixture data until
-          résumé generation is connected; prep is a preview route until Will ships the hub.
+          {fixtureMode
+            ? 'Review how your experience lines up, then practice for the role. Match uses fixture data until résumé generation is connected; prep is a preview route until Will ships the hub.'
+            : 'Review how your saved facts line up with this job. Generating suggestions asks you to confirm before any text is sent to Anthropic. Prep remains a preview.'}
         </p>
         <a className="cf-button" href={`/match/${job.id}`}>
           Review match
@@ -136,7 +161,7 @@ function MissingJobDetail({
         <strong>
           {fixtureMode
             ? 'No fixture posting matches this id.'
-            : 'No published job matches this id.'}
+            : 'No job you can access matches this id.'}
         </strong>
         <p>
           Published jobs appear in the list on /jobs. Parse previews are not stored until you save a private

@@ -1,7 +1,11 @@
-import { z } from 'zod';
 import { NextRequest, NextResponse } from 'next/server';
+import { z } from 'zod';
 import { StudentProfileSchema } from '../../../contracts';
-import { createSupabaseServerClient } from '../../../lib/supabase/server';
+import { DataAccessError } from '../../../lib/data/errors';
+import { getOwnProfile, saveOwnProfile } from '../../../lib/data/profile';
+import { readBoundedBody } from '../../../lib/jobs/read-bounded-body';
+
+const PROFILE_BODY_BYTES = 400_000;
 
 const ProfileUpdateSchema = z.object({
   expectedUpdatedAt: z.string().datetime(),
@@ -18,101 +22,58 @@ const ProfileUpdateSchema = z.object({
   ).max(100),
 });
 
+function errorResponse(status: number, code: string, message: string): NextResponse {
+  return NextResponse.json({ error: { code, message } }, { status });
+}
+
+function fromDataError(error: DataAccessError): NextResponse {
+  if (error.code === 'UNAUTHENTICATED') return errorResponse(401, 'UNAUTHENTICATED', 'Authentication required');
+  if (error.code === 'FORBIDDEN') return errorResponse(403, 'FORBIDDEN', error.message);
+  if (error.code === 'NOT_FOUND') return errorResponse(404, 'NOT_FOUND', error.message);
+  if (error.code === 'CONFLICT') return errorResponse(409, 'CONFLICT', error.message);
+  if (error.code === 'INVALID') return errorResponse(400, 'INVALID_INPUT', error.message);
+  return errorResponse(503, 'SERVICE_UNAVAILABLE', error.message);
+}
+
+export async function GET() {
+  try {
+    const profile = await getOwnProfile();
+    if (!profile) return errorResponse(401, 'UNAUTHENTICATED', 'Authentication required');
+    return NextResponse.json({ data: StudentProfileSchema.parse(profile) });
+  } catch (error: unknown) {
+    if (error instanceof DataAccessError) return fromDataError(error);
+    return errorResponse(503, 'SERVICE_UNAVAILABLE', 'Unable to load profile');
+  }
+}
+
 export async function PATCH(request: NextRequest) {
-  const supabase = await createSupabaseServerClient();
-
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
-  if (!user) {
-    return NextResponse.json({ error: 'Authentication required' }, { status: 401 });
+  const bodyResult = await readBoundedBody(request, PROFILE_BODY_BYTES);
+  if (!bodyResult.ok) {
+    return errorResponse(bodyResult.status, bodyResult.code, bodyResult.message);
   }
 
-  const body = await request.json();
-  const parsed = ProfileUpdateSchema.safeParse(body);
+  let parsedJson: unknown;
+  try {
+    parsedJson = JSON.parse(bodyResult.text);
+  } catch {
+    return errorResponse(400, 'INVALID_INPUT', 'Request body must be valid JSON');
+  }
 
+  const parsed = ProfileUpdateSchema.safeParse(parsedJson);
   if (!parsed.success) {
-    return NextResponse.json({ error: 'Invalid profile data' }, { status: 400 });
+    return errorResponse(400, 'INVALID_INPUT', 'Invalid profile data');
   }
 
- const { data: currentProfile, error: currentProfileError } = await supabase
-  .from('profiles')
-  .select('updated_at')
-  .eq('id', user.id)
-  .single();
-
-if (currentProfileError || !currentProfile) {
-  return NextResponse.json({ error: 'Unable to load current profile' }, { status: 500 });
-}
-
-const currentTime = new Date(currentProfile.updated_at).getTime();
-const expectedTime = new Date(parsed.data.expectedUpdatedAt).getTime();
-
-if (currentTime !== expectedTime) {
-  return NextResponse.json(
-    { error: 'Profile changed; reload before saving' },
-    { status: 409 },
-  );
-}
-
-const { data: profile, error: profileError } = await supabase
-  .from('profiles')
-  .update({
-    display_name: parsed.data.displayName,
-    field: parsed.data.field || null,
-  })
-  .eq('id', user.id)
-  .select('id, display_name, field, updated_at')
-  .single();
-
-if (profileError || !profile) {
-  return NextResponse.json({ error: 'Unable to save profile' }, { status: 500 });
-}
-
-  const { error: deleteError } = await supabase
-    .from('student_facts')
-    .delete()
-    .eq('user_id', user.id);
-
-  if (deleteError) {
-    return NextResponse.json({ error: 'Unable to save profile facts' }, { status: 500 });
+  try {
+    const saved = await saveOwnProfile({
+      expectedUpdatedAt: parsed.data.expectedUpdatedAt,
+      displayName: parsed.data.displayName,
+      field: parsed.data.field,
+      facts: parsed.data.facts,
+    });
+    return NextResponse.json({ data: saved });
+  } catch (error: unknown) {
+    if (error instanceof DataAccessError) return fromDataError(error);
+    return errorResponse(503, 'SERVICE_UNAVAILABLE', 'Unable to save profile');
   }
-
-  if (parsed.data.facts.length > 0) {
-    const { error: insertError } = await supabase
-      .from('student_facts')
-      .insert(parsed.data.facts.map(fact => ({
-        id: fact.id,
-        user_id: user.id,
-        kind: fact.kind,
-        text: fact.text,
-        dates: fact.dates || null,
-        org: fact.org || null,
-      })));
-
-    if (insertError) {
-      return NextResponse.json({ error: 'Unable to save profile facts' }, { status: 500 });
-    }
-  }
-
-  const { data: facts, error: factsError } = await supabase
-    .from('student_facts')
-    .select('id, kind, text, dates, org')
-    .eq('user_id', user.id)
-    .order('created_at');
-
-  if (factsError) {
-    return NextResponse.json({ error: 'Unable to reload profile facts' }, { status: 500 });
-  }
-
-  const result = StudentProfileSchema.parse({
-    userId: profile.id,
-    displayName: profile.display_name || 'Student',
-    field: profile.field,
-    facts: facts ?? [],
-    updatedAt: new Date(profile.updated_at).toISOString(),
-  });
-
-  return NextResponse.json({ data: result });
 }
