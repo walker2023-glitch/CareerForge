@@ -77,6 +77,12 @@ describe('verifyBulletGrounding', () => {
     expect(result.valid).toBe(true);
   });
 
+  it('rejects a number that appears only in a fact the bullet does not cite', () => {
+    const bullet = 'Improved web page load time by 40% while building the tracker.';
+    const result = verifyBulletGrounding(bullet, [mockFacts[0]]);
+    expect(result).toEqual({ valid: false, ungroundedToken: '40%' });
+  });
+
   it('rejects a bullet when it introduces an ungrounded hallucinated number', () => {
     const bullet = 'Built a typed tracker used by 500 active classmates.';
     const result = verifyBulletGrounding(bullet, [mockFacts[0]]);

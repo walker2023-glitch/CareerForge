@@ -56,7 +56,7 @@ export default async function JobsPage() {
           </section>
 
           <h2 className="cf-jobs-form-heading">Paste your own</h2>
-          <PasteJobForm />
+          <PasteJobForm persistenceAvailable={!fixtureMode} />
         </main>
       </div>
     </div>

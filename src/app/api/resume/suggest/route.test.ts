@@ -19,7 +19,7 @@ function createPostRequest(body: string): NextRequest {
   } as unknown as ConstructorParameters<typeof NextRequest>[1]);
 }
 
-describe('POST /api/resume/suggest - inert route handler', () => {
+describe('POST /api/resume/suggest', () => {
   it('returns 401 UNAUTHENTICATED when caller is signed out', async () => {
     vi.mocked(createSupabaseServerClient).mockResolvedValueOnce({
       auth: {
@@ -34,7 +34,11 @@ describe('POST /api/resume/suggest - inert route handler', () => {
     });
   });
 
-  it('fails closed with 503 SERVICE_UNAVAILABLE while adapters/key are absent', async () => {
+  it('names the missing API key instead of a generic adapter failure', async () => {
+    const previousKey = process.env.ANTHROPIC_API_KEY;
+    const previousModel = process.env.CLAUDE_MODEL;
+    delete process.env.ANTHROPIC_API_KEY;
+    delete process.env.CLAUDE_MODEL;
     vi.mocked(createSupabaseServerClient).mockResolvedValueOnce({
       auth: {
         getUser: vi.fn().mockResolvedValueOnce({
@@ -44,9 +48,18 @@ describe('POST /api/resume/suggest - inert route handler', () => {
       },
     } as unknown as Awaited<ReturnType<typeof createSupabaseServerClient>>);
 
-    const response = await POST(createPostRequest(JSON.stringify({ jobId: mockJobId })));
-    expect(response.status).toBe(503);
-    const json = await response.json();
-    expect(json.error.code).toBe('SERVICE_UNAVAILABLE');
+    try {
+      const response = await POST(createPostRequest(JSON.stringify({ jobId: mockJobId })));
+      expect(response.status).toBe(503);
+      const json = await response.json();
+      expect(json.error.code).toBe('AI_NOT_CONFIGURED');
+      expect(json.error.message).toContain('ANTHROPIC_API_KEY');
+      expect(json.data).toBeUndefined();
+    } finally {
+      if (previousKey === undefined) delete process.env.ANTHROPIC_API_KEY;
+      else process.env.ANTHROPIC_API_KEY = previousKey;
+      if (previousModel === undefined) delete process.env.CLAUDE_MODEL;
+      else process.env.CLAUDE_MODEL = previousModel;
+    }
   });
 });

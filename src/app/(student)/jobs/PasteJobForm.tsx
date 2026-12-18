@@ -22,7 +22,11 @@ const EMPTY: PasteJobInput = {
   jobType: 'unknown', workMode: 'unknown', sourceUrl: '', deadline: '',
 };
 
-export function PasteJobForm() {
+export function PasteJobForm({
+  persistenceAvailable = IS_JOB_PERSISTENCE_AVAILABLE,
+}: {
+  persistenceAvailable?: boolean;
+} = {}) {
   const [values, setValues] = useState<PasteJobInput>(EMPTY);
   const [errors, setErrors] = useState<PasteJobFieldErrors>({});
   const [serverError, setServerError] = useState<string | null>(null);
@@ -77,7 +81,7 @@ export function PasteJobForm() {
     [hintId, errors[field] ? `${field}-error` : null].filter(Boolean).join(' ') || undefined;
 
   const onSavePrivate = async () => {
-    if (!preview || !IS_JOB_PERSISTENCE_AVAILABLE) return;
+    if (!preview || !persistenceAvailable) return;
     setIsSaving(true);
     setSaveError(null);
     const result = await importPrivateJob(jobDraftFromPosting(preview));
@@ -208,8 +212,10 @@ export function PasteJobForm() {
             <p className="cf-jobs-card-note">
               {savedPosting
                 ? 'Saved as your private import. Opening detail uses the persisted job id (authorized read required).'
-                : 'Parse preview only — not saved. The preview id is not a published job and cannot open on the published detail route.'}
-              {!savedPosting && (
+                : persistenceAvailable
+                  ? 'Parse preview only — not saved yet. Save it as a private job, then tailor resume bullets from your facts.'
+                  : 'Parse preview only — not saved. The preview id is not a published job and cannot open on the published detail route.'}
+              {!savedPosting && !persistenceAvailable && (
                 <>
                   {' '}
                   Use <strong>Save as private job</strong> once import is connected, or open a{' '}
@@ -224,17 +230,17 @@ export function PasteJobForm() {
               <button
                 type="button"
                 className="cf-button"
-                disabled={!IS_JOB_PERSISTENCE_AVAILABLE || isSaving || Boolean(savedPosting)}
+                disabled={!persistenceAvailable || isSaving || Boolean(savedPosting)}
                 aria-busy={isSaving}
                 aria-describedby="save-private-hint"
                 onClick={onSavePrivate}
               >
-                {IS_JOB_PERSISTENCE_AVAILABLE
+                {persistenceAvailable
                   ? (isSaving ? 'Saving...' : 'Save as private job')
                   : 'Save as private job (not connected)'}
               </button>
               <span className="cf-hint" id="save-private-hint">
-                {IS_JOB_PERSISTENCE_AVAILABLE
+                {persistenceAvailable
                   ? 'Persists a private pasted import for your account.'
                   : 'Not connected — no request is sent until POST /api/jobs/import and GET /api/jobs/[id] exist.'}
               </span>
@@ -243,6 +249,9 @@ export function PasteJobForm() {
               <p className="cf-jobs-example-actions">
                 <a className="cf-button cf-button--secondary" href={`/jobs/${savedPosting.id}`}>
                   Open saved private job
+                </a>
+                <a className="cf-button" href={`/match/${savedPosting.id}`}>
+                  Tailor resume bullets
                 </a>
               </p>
             )}

@@ -9,20 +9,37 @@ begin;
 -- server-side generation path, not directly by an authenticated browser client.
 revoke insert on public.resume_versions from authenticated;
 
-alter table public.jobs
-  add constraint jobs_job_type_check
-  check (job_type in ('internship', 'full_time', 'part_time', 'co_op', 'contract', 'unknown'));
+-- The initial migration already creates these constraints. Ignore duplicate_object
+-- so a fresh database can apply this file after that migration.
+do $$
+begin
+  alter table public.jobs
+    add constraint jobs_job_type_check
+    check (job_type in ('internship', 'full_time', 'part_time', 'co_op', 'contract', 'unknown'));
+exception
+  when duplicate_object then null;
+end $$;
 
-alter table public.jobs
-  add constraint jobs_work_mode_check
-  check (work_mode in ('remote', 'hybrid', 'on_site', 'unknown'));
+do $$
+begin
+  alter table public.jobs
+    add constraint jobs_work_mode_check
+    check (work_mode in ('remote', 'hybrid', 'on_site', 'unknown'));
+exception
+  when duplicate_object then null;
+end $$;
 
-alter table public.jobs
-  add constraint job_deadline_verification_check
-  check (
-    (deadline_verified and verification_status = 'verified')
-    or (not deadline_verified and verification_status <> 'verified')
-  );
+do $$
+begin
+  alter table public.jobs
+    add constraint job_deadline_verification_check
+    check (
+      (deadline_verified and verification_status = 'verified')
+      or (not deadline_verified and verification_status <> 'verified')
+    );
+exception
+  when duplicate_object then null;
+end $$;
 
 drop policy if exists jobs_update_own on public.jobs;
 

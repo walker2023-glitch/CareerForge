@@ -1,22 +1,26 @@
 import { NextRequest } from 'next/server';
+import { createAnthropicModelCaller } from '../../../../lib/claude/anthropic';
 import { handleSuggestResume } from '../../../../lib/claude/resume-handlers';
-
-// ============================================================================
-// ONE-LINE ENABLEMENT (once Keyan lands src/lib/data + Claude wiring):
-// Pass { adapter: { getAuthorizedJob, getStudentFacts, createResumeVersion }, modelCaller }
-// into handleSuggestResume after confirming ANTHROPIC_API_KEY in the deployed env.
-// ============================================================================
+import { createResumeVersion } from '../../../../lib/data/resume';
+import { getAuthorizedJob } from '../../../../lib/data/jobs';
+import { getStudentFacts } from '../../../../lib/data/profile';
 
 /**
  * POST /api/resume/suggest
  *
- * Authenticated résumé suggestion route.
- *
- * Current status: INERT / FAIL-CLOSED.
- * Keyan's user-scoped adapters in `src/lib/data/**` are pending and Claude
- * generation is not wired through this HTTP path yet. Returns 503
- * SERVICE_UNAVAILABLE with no fabricated ResumeVersion.
+ * Loads the caller's facts and an authorized job, asks Claude on the server,
+ * checks citations and verbatim numbers, then stores the version.
+ * Missing ANTHROPIC_API_KEY or CLAUDE_MODEL returns AI_NOT_CONFIGURED and
+ * does not call Anthropic.
  */
 export async function POST(request: NextRequest): Promise<Response> {
-  return handleSuggestResume(request);
+  const started = Date.now();
+  const requestId = crypto.randomUUID();
+  const response = await handleSuggestResume(request, {
+    apiKey: process.env.ANTHROPIC_API_KEY ?? '',
+    modelCaller: createAnthropicModelCaller() ?? undefined,
+    adapter: { getAuthorizedJob, getStudentFacts, createResumeVersion },
+  });
+  console.info(`[resume.suggest] id=${requestId} status=${response.status} ms=${Date.now() - started}`);
+  return response;
 }

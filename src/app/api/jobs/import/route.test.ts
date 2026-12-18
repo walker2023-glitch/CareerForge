@@ -2,6 +2,14 @@ import { describe, expect, it, vi } from 'vitest';
 import { POST } from './route';
 import { NextRequest } from 'next/server';
 import { MAX_RAW_BODY_BYTES } from '../../../../lib/jobs/read-bounded-body';
+import { DataAccessError } from '../../../../lib/data/errors';
+import { createPrivateJobImport } from '../../../../lib/data/jobs';
+import type { JobPosting } from '../../../../contracts';
+
+vi.mock('../../../../lib/data/jobs', () => ({
+  createPrivateJobImport: vi.fn(),
+  getAuthorizedJob: vi.fn(),
+}));
 
 // Mock Supabase server client so route tests can simulate both signed-out and signed-in states
 vi.mock('../../../../lib/supabase/server', () => ({
@@ -137,8 +145,7 @@ describe('POST /api/jobs/import - inert route handler', () => {
     expect(json.error.code).toBe('INVALID_INPUT');
   });
 
-  it('fails closed with 503 SERVICE_UNAVAILABLE while Keyan adapter is absent (no false persistence)', async () => {
-    // Authenticated user sends valid draft, but adapter is pending
+  it('returns the posting persisted by the user-scoped adapter', async () => {
     vi.mocked(createSupabaseServerClient).mockResolvedValueOnce({
       auth: {
         getUser: vi.fn().mockResolvedValueOnce({
@@ -148,13 +155,57 @@ describe('POST /api/jobs/import - inert route handler', () => {
       },
     } as unknown as Awaited<ReturnType<typeof createSupabaseServerClient>>);
 
-    const request = createPostRequest(validPayload);
-    const response = await POST(request);
+    const posting = {
+      title: 'Junior Web Developer',
+      company: 'North Star Labs',
+      description: 'Build accessible interfaces.',
+      location: 'Rexburg, ID',
+      jobType: 'full_time',
+      workMode: 'on_site',
+      sourceUrl: 'https://example.com/jobs/001',
+      deadline: '2026-12-01',
+      id: '22222222-2222-4222-8222-222222222222',
+      source: 'pasted',
+      providerName: null,
+      externalId: null,
+      createdByUserId: '11111111-1111-4111-8111-111111111111',
+      employerId: null,
+      status: 'private',
+      retrievedAt: null,
+      deadlineVerified: false,
+      createdAt: '2026-11-14T00:00:00.000Z',
+      updatedAt: '2026-11-14T00:00:00.000Z',
+    } as JobPosting;
+    vi.mocked(createPrivateJobImport).mockResolvedValueOnce(posting);
 
-    // Must be fail-closed 503, never pretending to save or returning fake 200
+    const response = await POST(createPostRequest(validPayload));
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({ data: posting });
+    expect(createPrivateJobImport).toHaveBeenCalledWith(expect.objectContaining({
+      title: 'Junior Web Developer',
+      sourceUrl: 'https://example.com/jobs/001',
+    }));
+  });
+
+  it('hides database errors from the client', async () => {
+    vi.mocked(createSupabaseServerClient).mockResolvedValueOnce({
+      auth: {
+        getUser: vi.fn().mockResolvedValueOnce({
+          data: { user: { id: '11111111-1111-4111-8111-111111111111' } },
+          error: null,
+        }),
+      },
+    } as unknown as Awaited<ReturnType<typeof createSupabaseServerClient>>);
+    vi.mocked(createPrivateJobImport).mockRejectedValueOnce(
+      new DataAccessError('UNAVAILABLE', 'secret constraint detail'),
+    );
+
+    const response = await POST(createPostRequest(validPayload));
     expect(response.status).toBe(503);
     const json = await response.json();
     expect(json.error.code).toBe('SERVICE_UNAVAILABLE');
-    expect(json.error.message).toContain('adapter is not available');
+    expect(json.error.message).toBe('Unable to import job');
+    expect(JSON.stringify(json)).not.toContain('secret');
+    expect(json.data).toBeUndefined();
   });
 });

@@ -51,5 +51,18 @@ export async function middleware(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ['/profile/:path*', '/jobs/:path*'],
+  matcher: [
+    '/profile',
+    '/profile/:path*',
+    '/jobs',
+    '/jobs/:path*',
+    '/match',
+    '/match/:path*',
+    '/saved',
+    '/saved/:path*',
+    '/resume',
+    '/resume/:path*',
+    '/calendar',
+    '/calendar/:path*',
+  ],
 };

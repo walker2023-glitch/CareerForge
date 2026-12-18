@@ -93,8 +93,9 @@ describe('handleSuggestResume (POST /api/resume/suggest)', () => {
     });
     expect(res.status).toBe(503);
     const json = await res.json();
-    expect(json.error.code).toBe('SERVICE_UNAVAILABLE');
-    expect(json.error.message).toContain('Anthropic');
+    expect(json.error.code).toBe('AI_NOT_CONFIGURED');
+    expect(json.error.message).toContain('ANTHROPIC_API_KEY');
+    expect(json.error.message).not.toContain('sk-');
   });
 
   it('fails closed with 503 when Keyan adapter pieces are absent (no fake ResumeVersion)', async () => {

@@ -192,7 +192,8 @@ describe('handleImportJob (POST /api/jobs/import)', () => {
     expect(res.status).toBe(503);
     const data = await res.json();
     expect(data.error.code).toBe('SERVICE_UNAVAILABLE');
-    expect(data.error.message).toContain('Database connection failed');
+    expect(data.error.message).toBe('Unable to import job');
+    expect(data.error.message).not.toContain('Database connection failed');
   });
 
   it('returns 503 if adapter returns malformed data violating contract schema', async () => {
@@ -349,6 +350,7 @@ describe('handleGetJob (GET /api/jobs/[id])', () => {
     expect(res.status).toBe(503);
     const data = await res.json();
     expect(data.error.code).toBe('SERVICE_UNAVAILABLE');
-    expect(data.error.message).toContain('Connection timeout');
+    expect(data.error.message).toBe('Unable to load job');
+    expect(data.error.message).not.toContain('Connection timeout');
   });
 });
